@@ -11,6 +11,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
+    <!-- Tambahan Library untuk Efek Konfeti -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
     
     <style>
         body {
@@ -248,6 +250,10 @@
         <!-- Game Over Overlay -->
         <div id="game-over-overlay" class="hidden absolute inset-0 bg-black bg-opacity-90 flex flex-col items-center justify-center z-50 text-white">
             <h2 class="text-6xl font-black mb-4 text-yellow-400 animate-pulse">WAKTU HABIS!</h2>
+            
+            <!-- Elemen Foto Pemenang -->
+            <img id="winner-photo" src="" alt="Winner" class="hidden w-56 h-56 rounded-full object-cover border-8 mb-6 shadow-[0_0_30px_rgba(255,255,255,0.5)] transform transition-transform duration-500 scale-110" />
+
             <h3 id="winner-text" class="text-4xl font-bold mb-8">Pemain 1 Menang!</h3>
             <div class="flex gap-12 mb-10 text-3xl">
                 <div class="text-center">P1<br><span id="final-score-p1" class="font-bold text-blue-400 text-5xl">0</span></div>
@@ -304,6 +310,7 @@
         const timerEl = document.getElementById('timer');
         const gameOverOverlay = document.getElementById('game-over-overlay');
         const winnerTextEl = document.getElementById('winner-text');
+        const winnerPhotoEl = document.getElementById('winner-photo'); // Referensi foto
         const finalScoreP1El = document.getElementById('final-score-p1');
         const finalScoreP2El = document.getElementById('final-score-p2');
         const restartBtn = document.getElementById('restart-btn');
@@ -325,6 +332,22 @@
         // --- Game Logic Functions ---
 
         let difficultyInterval;
+
+        // --- Fungsi Efek Konfeti ---
+        function fireConfetti() {
+            const duration = 3000;
+            const end = Date.now() + duration;
+
+            (function frame() {
+                // Peluncuran dari tepi kiri (P1) dan kanan (P2)
+                confetti({ particleCount: 5, angle: 60, spread: 55, origin: { x: 0 }, colors: ['#63b3ed', '#fc8181', '#fbbf24', '#ffffff'] });
+                confetti({ particleCount: 5, angle: 120, spread: 55, origin: { x: 1 }, colors: ['#63b3ed', '#fc8181', '#fbbf24', '#ffffff'] });
+
+                if (Date.now() < end) {
+                    requestAnimationFrame(frame);
+                }
+            }());
+        }
 
         function startGameLoop() {
             state.isPlaying = true;
@@ -374,23 +397,57 @@
             // Tentukan Pemenang
             const score1 = state.p1.score;
             const score2 = state.p2.score;
+            let winnerId = 0;
             
             if (score1 > score2) {
                 winnerTextEl.innerText = "🏆 Pemain 1 Menang! 🏆";
                 winnerTextEl.className = "text-4xl font-bold mb-8 text-blue-400";
+                winnerPhotoEl.style.borderColor = "#63b3ed";
+                winnerPhotoEl.style.objectPosition = "25% 50%"; // Fokus crop wajah bagian kiri (P1)
+                winnerId = 1;
             } else if (score2 > score1) {
                 winnerTextEl.innerText = "🏆 Pemain 2 Menang! 🏆";
                 winnerTextEl.className = "text-4xl font-bold mb-8 text-red-400";
+                winnerPhotoEl.style.borderColor = "#f56565";
+                winnerPhotoEl.style.objectPosition = "75% 50%"; // Fokus crop wajah bagian kanan (P2)
+                winnerId = 2;
             } else {
                 winnerTextEl.innerText = "🤝 SERI! 🤝";
                 winnerTextEl.className = "text-4xl font-bold mb-8 text-gray-300";
+                winnerPhotoEl.style.borderColor = "#fbbf24";
+                winnerPhotoEl.style.objectPosition = "50% 50%"; // Fokus tengah
             }
             
             finalScoreP1El.innerText = score1;
             finalScoreP2El.innerText = score2;
+
+            // --- Capture Foto dari Webcam ---
+            // Pastikan video sedang berjalan dan ada ukurannya
+            if (videoElement.readyState === 4 && videoElement.videoWidth > 0) {
+                const captureCanvas = document.createElement('canvas');
+                captureCanvas.width = videoElement.videoWidth;
+                captureCanvas.height = videoElement.videoHeight;
+                const ctx = captureCanvas.getContext('2d');
+                
+                // Efek cermin agar foto sesuai dengan yang dilihat di layar
+                ctx.translate(captureCanvas.width, 0);
+                ctx.scale(-1, 1);
+                ctx.drawImage(videoElement, 0, 0);
+                
+                // Setel foto ke elemen img
+                winnerPhotoEl.src = captureCanvas.toDataURL('image/png');
+                winnerPhotoEl.classList.remove('hidden');
+            } else {
+                winnerPhotoEl.classList.add('hidden'); // Sembunyikan jika pakai keyboard / no camera
+            }
             
             // Tampilkan layar hasil
             gameOverOverlay.classList.remove('hidden');
+
+            // Luncurkan Konfeti jika ada yang menang
+            if (winnerId !== 0 || (score1 === score2 && score1 > 0)) {
+                fireConfetti();
+            }
         }
 
         function resetGame() {
@@ -533,7 +590,7 @@
                             obs.collided = true;
                             statusEl.innerText = "KENA!";
                             statusEl.style.color = "#f56565"; // Red
-                            playerState.score = Math.max(0, playerState.score - 5);
+                            // playerState.score = Math.max(0, playerState.score - 5); // Skor tidak dikurangi lagi
                             avatar.style.borderColor = "red";
                             setTimeout(() => { 
                                 statusEl.innerText = ""; 
@@ -755,16 +812,16 @@
         // Start camera stream when page loads
         camera.start().catch(err => {
             console.error("Camera error:", err);
+            
+            // Forcefully handle the UI state to show fallback options
             loadingSpinner.style.display = 'none';
+            startOverlay.style.display = 'flex'; // Ensure overlay is visible
             
-            // Ubah pesan error menjadi ramah pengguna dan munculkan opsi keyboard
-            if (err.name === 'NotFoundError' || err.toString().includes('not found')) {
-                loadingText.innerText = "Kamera tidak ditemukan. Anda dapat mencoba game ini menggunakan Keyboard!";
-            } else {
-                loadingText.innerText = "Akses kamera ditolak/gagal. Anda dapat mencoba game ini menggunakan Keyboard!";
-            }
-            
+            // Inform the user clearly
+            loadingText.innerText = "Kamera tidak ditemukan. Anda dapat melanjutkan dengan Keyboard!";
             loadingText.className = "text-yellow-400 font-bold mb-6 text-center max-w-md";
+            
+            // Show the fallback button prominently
             fallbackBtn.classList.remove('hidden');
         });
 
