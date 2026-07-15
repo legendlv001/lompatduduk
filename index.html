@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game Face Tracking: Lompat & Nunduk</title>
+    <!-- Tailwind CSS for quick styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- MediaPipe Face Detection and Drawing utilities -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
+    
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a202c; /* Tailwind gray-900 */
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 1200px;
+            flex-grow: 1;
+            display: flex;
+            border: 4px solid #4a5568;
+            border-radius: 12px;
+            overflow: hidden;
+            margin-top: 20px;
+            background-color: #2d3748;
+        }
+
+        /* Split screen styling */
+        .player-screen {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+        }
+
+        #screen-p1 {
+            border-right: 2px dashed rgba(255, 255, 255, 0.4);
+            background: rgba(43, 108, 176, 0.25); /* Transparan agar kamera terlihat */
+            z-index: 1;
+        }
+
+        #screen-p2 {
+            border-left: 2px dashed rgba(255, 255, 255, 0.4);
+            background: rgba(197, 48, 48, 0.25); /* Transparan agar kamera terlihat */
+            z-index: 1;
+        }
+
+        /* Video element for webcam (now as full background) */
+        .input_video {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 0; /* Di belakang elemen game */
+            transform: scaleX(-1); /* Efek Cermin (Mirror) */
+        }
+
+        /* Overlay canvas to show webcam feed (optional, for debugging) */
+        #debug-canvas {
+            display: none; /* Sembunyikan karena kamera sudah full layar */
+        }
+
+        /* Game Elements Styling */
+        .player-avatar {
+            position: absolute;
+            width: 60px;
+            height: 60px;
+            bottom: 50px;
+            left: 50%;
+            transform: translateX(-50%);
+            border-radius: 50%;
+            border: 4px solid white;
+            transition: bottom 0.1s ease, height 0.1s ease;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+        }
+
+        #avatar-p1 {
+            background-color: #63b3ed;
+        }
+
+        #avatar-p2 {
+            background-color: #fc8181;
+        }
+
+        .obstacle {
+            position: absolute;
+            width: 40px;
+            height: 40px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.5);
+            /* Starting position (off-screen right for P1, right side of P2 screen for P2) */
+        }
+
+        /* Obstacle Types */
+        .obstacle-jump {
+            background-color: #4299e1; /* Blue - needs to jump over */
+            bottom: 50px; 
+            border: 2px solid #ebf8ff;
+        }
+
+        .obstacle-duck {
+            background-color: #f56565; /* Red - needs to duck under */
+            bottom: 120px; 
+            border: 2px solid #fff5f5;
+        }
+
+        /* Ground line */
+        .ground {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            height: 50px;
+            background-color: rgba(0,0,0,0.4);
+        }
+
+        /* Timer Styling */
+        #timer {
+            position: absolute;
+            top: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 3.5rem;
+            font-weight: 900;
+            color: #fbbf24; /* Tailwind yellow-400 */
+            text-shadow: 0 4px 6px rgba(0,0,0,0.8);
+            z-index: 10;
+        }
+
+        /* UI Overlays */
+        .score-board {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            text-align: center;
+            font-size: 2rem;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.7);
+            z-index: 5;
+        }
+
+        .status-text {
+            position: absolute;
+            top: 70px;
+            width: 100%;
+            text-align: center;
+            font-size: 1.2rem;
+            font-weight: bold;
+            opacity: 0.8;
+            transition: color 0.2s;
+            text-shadow: 1px 1px 3px rgba(0,0,0,0.8); /* Agar teks terbaca di atas kamera */
+            z-index: 5;
+        }
+
+        #start-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(0,0,0,0.8);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+        }
+
+        .pose-indicator {
+            position: absolute;
+            bottom: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255,255,255,0.2);
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-size: 0.9rem;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="w-full max-w-4xl flex justify-between px-4 pt-4">
+        <h1 class="text-3xl font-bold text-white">Face Track Jump & Duck</h1>
+        <div class="text-gray-300 text-sm flex items-center">
+            <span class="mr-4">🔲 Biru = Lompat</span>
+            <span>🟥 Merah = Nunduk</span>
+        </div>
+    </div>
+
+    <div id="game-container">
+        <!-- Timer -->
+        <div id="timer">60</div>
+
+        <!-- Player 1 Screen (Left) -->
+        <div id="screen-p1" class="player-screen">
+            <div class="score-board">P1: <span id="score-p1">0</span></div>
+            <div id="status-p1" class="status-text text-white">Menunggu wajah...</div>
+            <div class="ground"></div>
+            <div id="avatar-p1" class="player-avatar">👱‍♂️</div>
+            <div class="pose-indicator" id="pose-p1">Berdiri</div>
+            <!-- Obstacles will be appended here -->
+        </div>
+
+        <!-- Player 2 Screen (Right) -->
+        <div id="screen-p2" class="player-screen">
+            <div class="score-board">P2: <span id="score-p2">0</span></div>
+            <div id="status-p2" class="status-text text-white">Menunggu wajah...</div>
+            <div class="ground"></div>
+            <div id="avatar-p2" class="player-avatar">👩‍🦰</div>
+            <div class="pose-indicator" id="pose-p2">Berdiri</div>
+            <!-- Obstacles will be appended here -->
+        </div>
+
+        <!-- Start/Loading Overlay -->
+        <div id="start-overlay">
+            <h2 class="text-4xl font-bold mb-4 text-center">Izinkan Kamera</h2>
+            <p class="mb-6 text-center max-w-md text-gray-300">
+                Pemain 1 di kiri, Pemain 2 di kanan layar kamera.<br>
+                Gerakkan kepala ke <b>Atas</b> untuk Lompat (Biru).<br>
+                Gerakkan kepala ke <b>Bawah</b> untuk Nunduk (Merah).
+            </p>
+            <div id="loading-spinner" class="animate-spin rounded-full h-12 w-12 border-b-2 border-white mb-4"></div>
+            <p id="loading-text" class="text-blue-400">Memuat Model AI...</p>
+            <button id="start-btn" class="hidden bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transform transition hover:scale-105">
+                Mulai Game!
+            </button>
+            <button id="fallback-btn" class="hidden bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transform transition hover:scale-105 mt-4">
+                Main Pakai Keyboard
+            </button>
+        </div>
+
+        <!-- Game Over Overlay -->
+        <div id="game-over-overlay" class="hidden absolute inset-0 bg-black bg-opacity-90 flex flex-col items-center justify-center z-50 text-white">
+            <h2 class="text-6xl font-black mb-4 text-yellow-400 animate-pulse">WAKTU HABIS!</h2>
+            <h3 id="winner-text" class="text-4xl font-bold mb-8">Pemain 1 Menang!</h3>
+            <div class="flex gap-12 mb-10 text-3xl">
+                <div class="text-center">P1<br><span id="final-score-p1" class="font-bold text-blue-400 text-5xl">0</span></div>
+                <div class="text-center">P2<br><span id="final-score-p2" class="font-bold text-red-400 text-5xl">0</span></div>
+            </div>
+            <button id="restart-btn" class="bg-green-500 hover:bg-green-600 text-white font-bold py-4 px-10 rounded-full shadow-lg transform transition hover:scale-105 text-xl">
+                Main Lagi
+            </button>
+        </div>
+
+        <!-- Hidden Video Element for MediaPipe -->
+        <video class="input_video" autoplay playsinline></video>
+        <!-- Canvas to show small camera preview for debugging positioning -->
+        <canvas id="debug-canvas" width="320" height="240"></canvas>
+    </div>
+
+    <script>
+        // --- Configuration & State ---
+        const config = {
+            baseSpeed: 2.5,      // Kecepatan rintangan diperlambat (sebelumnya 5)
+            spawnRate: 2500,     // Jeda kemunculan rintangan sedikit diperlama (sebelumnya 2000)
+            yThresholdJump: 0.4, // Normalized Y threshold for looking up (lower value = higher on screen)
+            yThresholdDuck: 0.6, // Normalized Y threshold for looking down (higher value = lower on screen)
+            avatarBaseY: 50,     // Base bottom position of avatar
+            avatarJumpY: 150,    // Jump bottom position
+            avatarNormalHeight: 60,
+            avatarDuckHeight: 30,
+            obstacleTypes: ['jump', 'duck'] // blue = jump, red = duck
+        };
+
+        const state = {
+            isPlaying: false,
+            useKeyboard: false,
+            timeLeft: 60,
+            timerInterval: null,
+            p1: { score: 0, pose: 'stand', noseBaseY: null, lastUpdate: 0 },
+            p2: { score: 0, pose: 'stand', noseBaseY: null, lastUpdate: 0 },
+            obstaclesP1: [],
+            obstaclesP2: [],
+            speedMultiplier: 1
+        };
+
+        // DOM Elements
+        const videoElement = document.getElementsByClassName('input_video')[0];
+        const debugCanvas = document.getElementById('debug-canvas');
+        const debugCtx = debugCanvas.getContext('2d');
+        const startOverlay = document.getElementById('start-overlay');
+        const startBtn = document.getElementById('start-btn');
+        const fallbackBtn = document.getElementById('fallback-btn');
+        const loadingText = document.getElementById('loading-text');
+        const loadingSpinner = document.getElementById('loading-spinner');
+        
+        // New Timer and Game Over Elements
+        const timerEl = document.getElementById('timer');
+        const gameOverOverlay = document.getElementById('game-over-overlay');
+        const winnerTextEl = document.getElementById('winner-text');
+        const finalScoreP1El = document.getElementById('final-score-p1');
+        const finalScoreP2El = document.getElementById('final-score-p2');
+        const restartBtn = document.getElementById('restart-btn');
+
+        // Player 1 Elements
+        const screenP1 = document.getElementById('screen-p1');
+        const avatarP1 = document.getElementById('avatar-p1');
+        const scoreElP1 = document.getElementById('score-p1');
+        const statusElP1 = document.getElementById('status-p1');
+        const poseElP1 = document.getElementById('pose-p1');
+
+        // Player 2 Elements
+        const screenP2 = document.getElementById('screen-p2');
+        const avatarP2 = document.getElementById('avatar-p2');
+        const scoreElP2 = document.getElementById('score-p2');
+        const statusElP2 = document.getElementById('status-p2');
+        const poseElP2 = document.getElementById('pose-p2');
+
+        // --- Game Logic Functions ---
+
+        let difficultyInterval;
+
+        function startGameLoop() {
+            state.isPlaying = true;
+            lastTime = performance.now();
+            
+            // Start 60-Second Timer
+            state.timeLeft = 60;
+            timerEl.innerText = state.timeLeft;
+            timerEl.style.color = "#fbbf24"; // Tailwind yellow-400
+            
+            clearInterval(state.timerInterval);
+            state.timerInterval = setInterval(() => {
+                if (!state.isPlaying) return;
+                
+                state.timeLeft--;
+                timerEl.innerText = state.timeLeft;
+                
+                // Peringatan visual (merah) ketika waktu tinggal 10 detik
+                if (state.timeLeft <= 10) {
+                    timerEl.style.color = "#f56565"; 
+                }
+
+                // Waktu habis
+                if (state.timeLeft <= 0) {
+                    endGame();
+                }
+            }, 1000);
+
+            // Start spawning obstacles for both players independently
+            scheduleNextObstacle(1);
+            scheduleNextObstacle(2);
+            
+            requestAnimationFrame(gameLoop);
+            
+            // Increase difficulty over time
+            clearInterval(difficultyInterval);
+            difficultyInterval = setInterval(() => {
+                if(state.isPlaying) state.speedMultiplier += 0.05;
+            }, 10000);
+        }
+
+        function endGame() {
+            state.isPlaying = false;
+            clearInterval(state.timerInterval);
+            clearInterval(difficultyInterval);
+            
+            // Tentukan Pemenang
+            const score1 = state.p1.score;
+            const score2 = state.p2.score;
+            
+            if (score1 > score2) {
+                winnerTextEl.innerText = "🏆 Pemain 1 Menang! 🏆";
+                winnerTextEl.className = "text-4xl font-bold mb-8 text-blue-400";
+            } else if (score2 > score1) {
+                winnerTextEl.innerText = "🏆 Pemain 2 Menang! 🏆";
+                winnerTextEl.className = "text-4xl font-bold mb-8 text-red-400";
+            } else {
+                winnerTextEl.innerText = "🤝 SERI! 🤝";
+                winnerTextEl.className = "text-4xl font-bold mb-8 text-gray-300";
+            }
+            
+            finalScoreP1El.innerText = score1;
+            finalScoreP2El.innerText = score2;
+            
+            // Tampilkan layar hasil
+            gameOverOverlay.classList.remove('hidden');
+        }
+
+        function resetGame() {
+            // Hapus rintangan yang tersisa
+            state.obstaclesP1.forEach(obs => obs.element.remove());
+            state.obstaclesP2.forEach(obs => obs.element.remove());
+            state.obstaclesP1 = [];
+            state.obstaclesP2 = [];
+            
+            // Reset skor
+            state.p1.score = 0;
+            state.p2.score = 0;
+            scoreElP1.innerText = "0";
+            scoreElP2.innerText = "0";
+            
+            // Reset kecepatan
+            state.speedMultiplier = 1;
+            
+            // Reset kalibrasi wajah (jika tidak pakai keyboard)
+            if (!state.useKeyboard) {
+                state.p1.noseBaseY = null;
+                state.p2.noseBaseY = null;
+                statusElP1.innerText = "Siap!";
+                statusElP2.innerText = "Siap!";
+            }
+            
+            // Sembunyikan Game Over & Mulai ulang
+            gameOverOverlay.classList.add('hidden');
+            startGameLoop();
+        }
+
+        let lastTime = 0;
+        function gameLoop(currentTime) {
+            if (!state.isPlaying) return;
+            
+            const deltaTime = currentTime - lastTime;
+            lastTime = currentTime;
+
+            updateObstacles(1, deltaTime);
+            updateObstacles(2, deltaTime);
+            
+            checkCollisions(1);
+            checkCollisions(2);
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function spawnObstacle(playerId) {
+            if (!state.isPlaying) return;
+
+            const screen = playerId === 1 ? screenP1 : screenP2;
+            const type = config.obstacleTypes[Math.floor(Math.random() * config.obstacleTypes.length)];
+            
+            const obsEl = document.createElement('div');
+            obsEl.className = `obstacle obstacle-${type}`;
+            obsEl.style.right = '-50px'; // Start off-screen right
+            screen.appendChild(obsEl);
+
+            const obstacle = {
+                element: obsEl,
+                type: type,
+                x: -50, // Position relative to right side
+                passed: false
+            };
+
+            if (playerId === 1) {
+                state.obstaclesP1.push(obstacle);
+            } else {
+                state.obstaclesP2.push(obstacle);
+            }
+
+            scheduleNextObstacle(playerId);
+        }
+
+        function scheduleNextObstacle(playerId) {
+            if (!state.isPlaying) return;
+            
+            // Randomize spawn time slightly and decrease as game progresses
+            const baseRate = config.spawnRate / state.speedMultiplier;
+            const randomOffset = Math.random() * 1000 - 500;
+            const delay = Math.max(800, baseRate + randomOffset);
+            
+            setTimeout(() => spawnObstacle(playerId), delay);
+        }
+
+        function updateObstacles(playerId, deltaTime) {
+            const obstacles = playerId === 1 ? state.obstaclesP1 : state.obstaclesP2;
+            const speed = config.baseSpeed * state.speedMultiplier * (deltaTime / 16); // Normalize to ~60fps
+            const screenWidth = (playerId === 1 ? screenP1 : screenP2).clientWidth;
+
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                const obs = obstacles[i];
+                obs.x += speed; // Move from right to left
+                obs.element.style.right = `${obs.x}px`;
+
+                // Remove if off screen (left side)
+                if (obs.x > screenWidth + 50) {
+                    obs.element.remove();
+                    obstacles.splice(i, 1);
+                }
+            }
+        }
+
+        function checkCollisions(playerId) {
+            const obstacles = playerId === 1 ? state.obstaclesP1 : state.obstaclesP2;
+            const playerState = playerId === 1 ? state.p1 : state.p2;
+            const avatar = playerId === 1 ? avatarP1 : avatarP2;
+            const scoreEl = playerId === 1 ? scoreElP1 : scoreElP2;
+            const statusEl = playerId === 1 ? statusElP1 : statusElP2;
+
+            // Simplified collision: avatar is always at horizontal center (left 50%)
+            // We need to calculate absolute positions to compare
+            const screenWidth = (playerId === 1 ? screenP1 : screenP2).clientWidth;
+            const avatarXCenter = screenWidth / 2;
+            const collisionThreshold = 30; // Half width of avatar/obstacle roughly
+
+            obstacles.forEach(obs => {
+                // Calculate obstacle x position from left
+                const obsXCenter = screenWidth - obs.x - 20; // 20 is half width of obstacle
+
+                // Check horizontal overlap
+                if (Math.abs(avatarXCenter - obsXCenter) < collisionThreshold) {
+                    
+                    if (!obs.passed && !obs.collided) {
+                        let hit = false;
+                        
+                        // Check vertical overlap based on pose and obstacle type
+                        if (obs.type === 'jump') { // Blue box (bottom)
+                            if (playerState.pose !== 'jump') {
+                                hit = true;
+                            }
+                        } else if (obs.type === 'duck') { // Red box (middle/high)
+                            if (playerState.pose !== 'duck') {
+                                hit = true;
+                            }
+                        }
+
+                        if (hit) {
+                            // Penalty / Hit
+                            obs.collided = true;
+                            statusEl.innerText = "KENA!";
+                            statusEl.style.color = "#f56565"; // Red
+                            playerState.score = Math.max(0, playerState.score - 5);
+                            avatar.style.borderColor = "red";
+                            setTimeout(() => { 
+                                statusEl.innerText = ""; 
+                                avatar.style.borderColor = "white";
+                            }, 500);
+                        } else {
+                            // Success / Passed
+                            obs.passed = true;
+                            statusEl.innerText = "Bagus!";
+                            statusEl.style.color = "#48bb78"; // Green
+                            playerState.score += 10;
+                            avatar.style.borderColor = "#48bb78";
+                            setTimeout(() => { 
+                                statusEl.innerText = ""; 
+                                avatar.style.borderColor = "white";
+                            }, 500);
+                        }
+                        
+                        scoreEl.innerText = playerState.score;
+                    }
+                }
+            });
+        }
+
+        function updateAvatarPose(playerId, pose) {
+            const avatar = playerId === 1 ? avatarP1 : avatarP2;
+            const poseEl = playerId === 1 ? poseElP1 : poseElP2;
+            const playerState = playerId === 1 ? state.p1 : state.p2;
+
+            if (playerState.pose !== pose) {
+                playerState.pose = pose;
+                
+                if (pose === 'jump') {
+                    avatar.style.bottom = `${config.avatarJumpY}px`;
+                    avatar.style.height = `${config.avatarNormalHeight}px`;
+                    poseEl.innerText = "↑ LOMPAT";
+                    poseEl.style.backgroundColor = "rgba(66, 153, 225, 0.5)"; // Blueish
+                } else if (pose === 'duck') {
+                    avatar.style.bottom = `${config.avatarBaseY}px`;
+                    avatar.style.height = `${config.avatarDuckHeight}px`;
+                    poseEl.innerText = "↓ NUNDUK";
+                    poseEl.style.backgroundColor = "rgba(245, 101, 101, 0.5)"; // Reddish
+                } else {
+                    avatar.style.bottom = `${config.avatarBaseY}px`;
+                    avatar.style.height = `${config.avatarNormalHeight}px`;
+                    poseEl.innerText = "BERDIRI";
+                    poseEl.style.backgroundColor = "rgba(255, 255, 255, 0.2)";
+                }
+            }
+        }
+
+
+        // --- MediaPipe Face Detection Setup ---
+        function onResults(results) {
+            // Draw debug camera feed
+            debugCtx.save();
+            debugCtx.clearRect(0, 0, debugCanvas.width, debugCanvas.height);
+            if (results.image) {
+                // Draw flipped for mirror effect
+                debugCtx.translate(debugCanvas.width, 0);
+                debugCtx.scale(-1, 1);
+                debugCtx.drawImage(results.image, 0, 0, debugCanvas.width, debugCanvas.height);
+            }
+            
+            let detectedP1 = false;
+            let detectedP2 = false;
+            const now = Date.now();
+
+            if (results.detections && results.detections.length > 0) {
+                // Determine which face belongs to which player based on X coordinate
+                // Since video is mirrored, left side of image (x < 0.5) is Player 2 visually?
+                // Let's assume standard mirror: Left on screen = Left in real life.
+                // MediaPipe coordinates: X=0 is left edge of image (which corresponds to right edge of user if mirrored).
+                // Let's rely on X coordinate of bounding box center.
+                
+                results.detections.forEach(detection => {
+                    // Draw box on debug canvas
+                    const bbox = detection.boundingBox;
+                    debugCtx.strokeStyle = "#00FF00";
+                    debugCtx.lineWidth = 2;
+                    debugCtx.strokeRect(
+                        bbox.xCenter * debugCanvas.width - (bbox.width * debugCanvas.width)/2,
+                        bbox.yCenter * debugCanvas.height - (bbox.height * debugCanvas.height)/2,
+                        bbox.width * debugCanvas.width,
+                        bbox.height * debugCanvas.height
+                    );
+
+                    // Di MediaPipe FaceDetection JS, titik wajah disimpan dalam array 'landmarks', bukan 'keypoints'.
+                    // Indeks ke-2 pada landmarks adalah ujung hidung (nose tip).
+                    const nose = (detection.landmarks && detection.landmarks.length > 2) ? detection.landmarks[2] : null;
+                    
+                    if (nose) {
+                        // Determine player based on X position
+                        // Remember MediaPipe X is normalized [0, 1]
+                        // We map: X > 0.5 to P1 (Left screen visually if mirrored setup)
+                        // This might need tweaking based on camera mapping.
+                        // Let's assume user standing left of screen appears on right side of unmirrored image (x>0.5).
+                        const isP1 = nose.x > 0.5; 
+                        
+                        const playerId = isP1 ? 1 : 2;
+                        const playerState = isP1 ? state.p1 : state.p2;
+                        
+                        if (isP1) detectedP1 = true;
+                        else detectedP2 = true;
+
+                        // Calibration: set base Y if not set
+                        if (playerState.noseBaseY === null) {
+                            playerState.noseBaseY = nose.y;
+                            const status = isP1 ? statusElP1 : statusElP2;
+                            status.innerText = "Siap!";
+                            status.style.color = "white";
+                        }
+
+                        // Determine pose based on Y movement relative to base
+                        // Lower Y value means head went UP (jump)
+                        // Higher Y value means head went DOWN (duck)
+                        
+                        let currentPose = 'stand';
+                        // Dynamic thresholding based on initial base Y
+                        const deltaY = nose.y - playerState.noseBaseY;
+                        
+                        // Tune these thresholds (e.g., -0.05 for jump, +0.05 for duck)
+                        if (deltaY < -0.08) { 
+                            currentPose = 'jump';
+                        } else if (deltaY > 0.08) {
+                            currentPose = 'duck';
+                        }
+                        
+                        updateAvatarPose(playerId, currentPose);
+                        playerState.lastUpdate = now;
+                    }
+                });
+            }
+            debugCtx.restore();
+
+            // Handle lost tracking
+            if (!detectedP1 && (now - state.p1.lastUpdate > 1000)) {
+                statusElP1.innerText = "Wajah tidak terdeteksi";
+                updateAvatarPose(1, 'stand');
+                state.p1.noseBaseY = null; // reset calibration
+            }
+            if (!detectedP2 && (now - state.p2.lastUpdate > 1000)) {
+                statusElP2.innerText = "Wajah tidak terdeteksi";
+                updateAvatarPose(2, 'stand');
+                state.p2.noseBaseY = null;
+            }
+        }
+
+        const faceDetection = new FaceDetection({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`;
+        }});
+        
+        faceDetection.setOptions({
+            model: 'short', // short for close range, full for far range
+            minDetectionConfidence: 0.5
+        });
+        
+        faceDetection.onResults(onResults);
+
+        // Initialize Camera
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await faceDetection.send({image: videoElement});
+                
+                // Hide loading, show start button once first frame is processed
+                if (!state.isPlaying && loadingSpinner.style.display !== 'none') {
+                    loadingSpinner.style.display = 'none';
+                    loadingText.style.display = 'none';
+                    startBtn.classList.remove('hidden');
+                }
+            },
+            width: 640,
+            height: 480
+        });
+
+        // Event Listeners
+        startBtn.addEventListener('click', () => {
+            startOverlay.style.display = 'none';
+            // Reset calibration for both players
+            state.p1.noseBaseY = null;
+            state.p2.noseBaseY = null;
+            startGameLoop();
+        });
+
+        fallbackBtn.addEventListener('click', () => {
+            startOverlay.style.display = 'none';
+            state.useKeyboard = true;
+            statusElP1.innerText = "P1: W (Lompat) | S (Nunduk)";
+            statusElP1.style.color = "#63b3ed";
+            statusElP2.innerText = "P2: ⬆ (Lompat) | ⬇ (Nunduk)";
+            statusElP2.style.color = "#fc8181";
+            startGameLoop();
+        });
+
+        restartBtn.addEventListener('click', () => {
+            resetGame();
+        });
+
+        // Keyboard Event Listeners for Fallback Mode
+        window.addEventListener('keydown', (e) => {
+            if (!state.isPlaying || !state.useKeyboard) return;
+            // P1 (W / S)
+            if (e.key.toLowerCase() === 'w') updateAvatarPose(1, 'jump');
+            if (e.key.toLowerCase() === 's') updateAvatarPose(1, 'duck');
+            // P2 (ArrowUp / ArrowDown)
+            if (e.key === 'ArrowUp') updateAvatarPose(2, 'jump');
+            if (e.key === 'ArrowDown') updateAvatarPose(2, 'duck');
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (!state.isPlaying || !state.useKeyboard) return;
+            // Kembalikan ke posisi berdiri jika tombol dilepas
+            if (e.key.toLowerCase() === 'w' && state.p1.pose === 'jump') updateAvatarPose(1, 'stand');
+            if (e.key.toLowerCase() === 's' && state.p1.pose === 'duck') updateAvatarPose(1, 'stand');
+            if (e.key === 'ArrowUp' && state.p2.pose === 'jump') updateAvatarPose(2, 'stand');
+            if (e.key === 'ArrowDown' && state.p2.pose === 'duck') updateAvatarPose(2, 'stand');
+        });
+
+        // Start camera stream when page loads
+        camera.start().catch(err => {
+            console.error("Camera error:", err);
+            loadingSpinner.style.display = 'none';
+            
+            // Ubah pesan error menjadi ramah pengguna dan munculkan opsi keyboard
+            if (err.name === 'NotFoundError' || err.toString().includes('not found')) {
+                loadingText.innerText = "Kamera tidak ditemukan. Anda dapat mencoba game ini menggunakan Keyboard!";
+            } else {
+                loadingText.innerText = "Akses kamera ditolak/gagal. Anda dapat mencoba game ini menggunakan Keyboard!";
+            }
+            
+            loadingText.className = "text-yellow-400 font-bold mb-6 text-center max-w-md";
+            fallbackBtn.classList.remove('hidden');
+        });
+
+    </script>
+</body>
+</html>
